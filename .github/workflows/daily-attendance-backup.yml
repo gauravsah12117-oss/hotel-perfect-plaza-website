@@ -1,0 +1,46 @@
+name: Daily Hotel Attendance Email Backup
+
+on:
+  schedule:
+    # Runs daily at 02:30 UTC (08:00 AM IST)
+    - cron: '30 2 * * *'
+  workflow_dispatch: # Allows manual 1-click testing in the Actions tab
+
+jobs:
+  backup-and-email:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Export punches CSV and full database backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          TODAY=$(TZ="Asia/Kolkata" date +%Y-%m-%d)
+          echo "BACKUP_DATE=$TODAY" >> $GITHUB_ENV
+
+          psql "$DATABASE_URL" -c "\COPY (SELECT * FROM punches) TO 'punches_${TODAY}.csv' WITH CSV HEADER"
+          psql "$DATABASE_URL" -c "\COPY (SELECT * FROM staff) TO 'staff_${TODAY}.csv' WITH CSV HEADER"
+          pg_dump "$DATABASE_URL" --no-owner --no-acl -f "hotel_full_backup_${TODAY}.sql"
+
+      - name: Send Backup via Email
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: https://gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "Hotel Attendance & DB Backup - ${{ env.BACKUP_DATE }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: "Hotel Attendance System <${{ secrets.MAIL_USERNAME }}>"
+          body: |
+            Daily backup for ${{ env.BACKUP_DATE }} is attached:
+            - punches_${{ env.BACKUP_DATE }}.csv (All attendance punches)
+            - staff_${{ env.BACKUP_DATE }}.csv (Staff directory)
+            - hotel_full_backup_${{ env.BACKUP_DATE }}.sql (Complete database backup)
+          attachments: |
+            punches_${{ env.BACKUP_DATE }}.csv
+            staff_${{ env.BACKUP_DATE }}.csv
+            hotel_full_backup_${{ env.BACKUP_DATE }}.sql
